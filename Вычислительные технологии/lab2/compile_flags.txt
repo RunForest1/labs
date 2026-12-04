@@ -1,0 +1,8 @@
+-std=c++17
+--target=x86_64-w64-windows-gnu
+-IC:/msys64/ucrt64/include
+-IC:/msys64/ucrt64/include/c++/16.2.0
+-IC:/msys64/ucrt64/include/c++/16.2.0/x86_64-w64-mingw32
+-IC:/msys64/ucrt64/include/c++/16.2.0/backward
+-D_WIN32
+-DNOMINMAX

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+</head>
+
+<body style="min-height:100vh;display:flex;justify-content:center;align-items:center">
+    <div>
+        <div style="display: flex; flex-direction:column; margin:0 auto" id="chat"></div>
+        <div>
+            <input id="mess" type="text">
+            <button id="send">Отправить</button>
+        </div>
+    </div>
+</body>
+<script>
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+
+    ws.onopen  = () => console.log("WS подключен");
+    ws.onclose = () => console.log("WS отключен");
+    ws.onerror = (e) => console.error("WS ошибка", e);
+
+    ws.onmessage = (event) => {
+        const chat = document.getElementById('chat');
+        const responseHTML = `<div style="text-align:left">${JSON.parse(event.data).reply}</div>`;
+        chat.innerHTML += responseHTML;
+    };
+
+    document.getElementById('send').onclick = () => {
+        const input = document.getElementById('mess').value;
+        const chat = document.getElementById('chat');
+
+        const queryHTML = `<div style="text-align:right; padding-bottom:.5rem">${input}</div>`;
+        chat.innerHTML += queryHTML;
+        ws.send(input);
+        document.getElementById("mess").value = "";
+    }
+</script>
+
+</html>

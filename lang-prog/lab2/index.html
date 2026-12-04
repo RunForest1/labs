@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Генератор PDF документов</title>
+<script src="/static/tinymce/tinymce.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 Segoe UI, Arial, sans-serif; background: #eef1f5; color: #1f2937; }
+  main { display: flex; gap: 16px; padding: 16px; height: 100vh; }
+  .panel { display: flex; flex-direction: column; gap: 10px; background: #fff; border-radius: 8px; padding: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); overflow: auto; }
+  .editor-panel { width: 46%; }
+  .view-panel { flex: 1; padding: 0; overflow: hidden; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  select, input { flex: 1; padding: 7px 9px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+  button { padding: 7px 12px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font: inherit; cursor: pointer; }
+  button.secondary { background: #64748b; }
+  button.danger { background: #dc2626; }
+  button:disabled { opacity: .5; cursor: default; }
+  #fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #fields p { grid-column: 1 / -1; margin: 0; color: #475569; }
+  #fields label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #475569; }
+  #fields input { width: 100%; }
+  #view { flex: 1; width: 100%; border: 0; background: #fff; }
+  #download { margin-left: auto; color: #2563eb; }
+  .hint { color: #64748b; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="panel editor-panel">
+    <div class="row">
+      <select id="templates"></select>
+      <button id="new" class="secondary">Новый</button>
+      <button id="delete" class="danger">Удалить</button>
+    </div>
+    <div class="row">
+      <input id="name" placeholder="Название шаблона">
+      <button id="save">Сохранить</button>
+    </div>
+    <div class="row">
+      <button id="marker" class="secondary">Вставить {поле}</button>
+      <button id="refresh" class="secondary">Обновить поля</button>
+    </div>
+    <textarea id="editor"></textarea>
+    <div id="fields"></div>
+    <div class="row">
+      <button id="preview">Предпросмотр HTML</button>
+      <button id="pdf">Сгенерировать PDF</button>
+      <a id="download" href="#" download hidden>Скачать PDF</a>
+    </div>
+    <div id="status" class="hint">загрузка…</div>
+  </section>
+  <section class="panel view-panel">
+    <iframe id="view" title="Просмотр документа"></iframe>
+  </section>
+</main>
+<script>
+  let current = null;
+  const $ = (id) => document.getElementById(id);
+  const edit = () => tinymce.get('editor');
+
+  function status(text) {
+    $('status').textContent = text;
+    console.log('[ui]', text);
+  }
+
+  async function api(url, options) {
+    const response = await fetch(url, options);
+    console.log('[api]', options?.method || 'GET', url, '->', response.status);
+    if (!response.ok) throw new Error(await response.text());
+    return response;
+  }
+
+  function markers(html) {
+    return [...new Set([...html.matchAll(/\{([A-Za-z_]\w*)\}/g)].map((m) => m[1]))];
+  }
+
+  function updateFields() {
+    const box = $('fields');
+    const old = {};
+    box.querySelectorAll('input').forEach((input) => { old[input.dataset.name] = input.value; });
+    box.innerHTML = '';
+    const names = markers(edit().getContent());
+    if (!names.length) {
+      box.innerHTML = '<p>В шаблоне нет маркеров вида {value}.</p>';
+      return;
+    }
+    names.forEach((name) => {
+      const label = document.createElement('label');
+      label.textContent = name;
+      const input = document.createElement('input');
+      input.dataset.name = name;
+      input.placeholder = '{' + name + '}';
+      input.value = old[name] ?? '';
+      label.append(input);
+      box.append(label);
+    });
+  }
+
+  function fields() {
+    const data = {};
+    $('fields').querySelectorAll('input').forEach((input) => { data[input.dataset.name] = input.value; });
+    return data;
+  }
+
+  async function loadList(selected) {
+    const list = await (await api('/templates')).json();
+    $('templates').innerHTML = '';
+    list.forEach((item) => {
+      const option = document.createElement('option');
+      option.value = item.id;
+      option.textContent = item.id + '. ' + (item.name || 'без названия');
+      $('templates').append(option);
+    });
+    if (selected) $('templates').value = selected;
+  }
+
+  async function openTemplate(id) {
+    const data = await (await api('/templates/' + id)).json();
+    current = data.id;
+    $('name').value = data.name;
+    edit().setContent(data.html || '');
+    updateFields();
+    $('templates').value = data.id;
+    status('Открыт шаблон ' + data.id);
+  }
+
+  function blank() {
+    current = null;
+    $('name').value = 'Мой шаблон';
+    edit().setContent('<h1>Заголовок документа</h1>\n<p>Значение: {value}</p>');
+    updateFields();
+    status('Новый шаблон');
+  }
+
+  async function save() {
+    const body = JSON.stringify({ name: $('name').value, html: edit().getContent() });
+    const headers = { 'Content-Type': 'application/json' };
+    if (current) {
+      await api('/templates/' + current, { method: 'PUT', headers, body });
+    } else {
+      const data = await (await api('/templates', { method: 'POST', headers, body })).json();
+      current = data.id;
+    }
+    await loadList(current);
+    status('Сохранён шаблон ' + current);
+  }
+
+  async function remove() {
+    if (!current) return;
+    await api('/templates/' + current, { method: 'DELETE' });
+    current = null;
+    await loadList();
+    blank();
+    status('Шаблон удалён');
+  }
+
+  async function preview() {
+    if (!current) throw new Error('Сначала сохраните шаблон');
+    const query = new URLSearchParams(fields()).toString();
+    const response = await api('/preview/' + current + (query ? '?' + query : ''));
+    $('view').srcdoc = await response.text();
+    status('HTML предпросмотр');
+  }
+
+  async function pdf() {
+    if (!current) throw new Error('Сначала сохраните шаблон');
+    const response = await api('/render/' + current, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fields()),
+    });
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    $('view').src = url;
+    $('download').href = url;
+    $('download').hidden = false;
+    status('PDF готов: ' + Math.round(blob.size / 1024) + ' КБ');
+  }
+
+  function guard(action) {
+    return async () => {
+      try { await action(); } catch (error) { status('Ошибка: ' + error.message); }
+    };
+  }
+
+  $('save').onclick = guard(save);
+  $('delete').onclick = guard(remove);
+  $('preview').onclick = guard(preview);
+  $('pdf').onclick = guard(pdf);
+  $('new').onclick = blank;
+  $('refresh').onclick = updateFields;
+  $('marker').onclick = () => {
+    const name = prompt('Имя поля (без скобок):', 'value');
+    if (name) {
+      edit().insertContent('{' + name + '}');
+      updateFields();
+    }
+  };
+  $('templates').onchange = (event) => guard(() => openTemplate(event.target.value))();
+
+  tinymce.init({
+    selector: '#editor',
+    license_key: 'gpl',
+    base_url: '/static/tinymce',
+    suffix: '.min',
+    height: 360,
+    menubar: false,
+    branding: false,
+    promotion: false,
+    plugins: 'lists link code table',
+    toolbar: 'undo redo | bold italic underline | h2 h3 | bullist numlist | link table | code',
+    setup: (editor) => editor.on('input change', updateFields),
+    init_instance_callback: async () => {
+      await loadList();
+      const options = $('templates').options;
+      if (options.length) await openTemplate(options[0].value);
+      else blank();
+    },
+  });
+</script>
+</body>
+</html>
